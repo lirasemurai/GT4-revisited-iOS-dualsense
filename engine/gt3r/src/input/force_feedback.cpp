@@ -442,7 +442,13 @@ void ForceFeedback::stop(Dev& d) {
 // packet without the rumble bits puts the pad back on its audio haptics, and the motors stop until SDL's
 // next change. Ours carry them the same way, while SDL still plays them: it stops them 250 ms after the
 // last request (by its clock), and motors put back after that would run on.
+#if defined(SDL_PLATFORM_IOS)
+extern "C" bool gt4r_ios_send_dualsense(const unsigned char*, const unsigned char*);
+#endif
 void ForceFeedback::send_triggers(Dev& d, const ffb::TriggerEffect& left, const ffb::TriggerEffect& right) {
+#if defined(SDL_PLATFORM_IOS)
+    if (gt4r_ios_send_dualsense(left.data(), right.data())) return;
+#endif
     const bool playing = SDL_GetTicks() - d.rumble_ticks < 200;
     const ffb::Ds5Packet pkt = ffb::ds5_trigger_packet(left, right, playing ? d.rumble_low : 0, playing ? d.rumble_high : 0,
                                                        ds5_improved_rumble(d.gamepad));
