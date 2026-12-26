@@ -1,7 +1,3 @@
-Fork of GT4 Revisited based on https://github.com/impzr/GT4-revisited-iOS with DualSense adaptive trigger support.
-__________________________________
-
-
 This is an unsigned iOS build of GT4 Revisited.
 
 Based on the original project by matt-pulsipher: https://github.com/matt-pulsipher/GT4-revisited with no changes involved.
