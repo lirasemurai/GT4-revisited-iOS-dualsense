@@ -96,6 +96,8 @@ if(APPLE AND NOT IOS)
     "-framework CoreFoundation")
 endif()
 if(IOS)
+  target_sources(gt3r_engine PRIVATE src/input/ios_dualsense.mm)
+  target_link_libraries(gt3r_engine PUBLIC "-framework GameController")
   target_link_libraries(gt3r_engine PUBLIC "-framework UniformTypeIdentifiers") # ios_files.cpp (UTType)
 endif()
 # VR headsets (src/xr, docs/dev/VR.md). The code compiles to nothing without GT3R_XR.
