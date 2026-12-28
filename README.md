@@ -1,10 +1,24 @@
-This is an unsigned iOS build of GT4 Revisited based on the original project by matt-pulsipher: https://github.com/matt-pulsipher/GT4-revisited with no changes to the game code.
+This is an unsigned iOS build of GT4 Revisited based on the original project by matt-pulsipher: https://github.com/matt-pulsipher/GT4-revisited with no changes to the original game data. The `ios-dualsense` branch adds a native iOS DualSense adaptive-trigger bridge.
 
 **Important:** You need AltStore, Sideloadly, or LiveContainer to sign and install this IPA on your iPhone/iPad using your own Apple ID. Note that with a free Apple ID, the app will need to be re-signed every 7 days.
 
 Tested on iPhone SE (2020), iOS 27
 
 Compiled via GitHub Actions using CMake and Xcode.
+
+### Updating the iOS DualSense build
+
+Use the `ios-dualsense` branch, not `master`. Run **Actions → iOS Build → Run workflow**, select that branch, and enable **Merge latest impzr/master into ios-dualsense before building** to sync and build. Regular pushes also build an unsigned IPA, downloadable from the run's **ipa** artifact. The sync merges without force-pushing, saves the previous head as a backup branch, and stops on conflicts or when the original bridge validation fails.
+
+If the workflow dialog does not offer the sync option, or the GitHub token cannot update a workflow file, sync from an authenticated local checkout instead:
+
+```sh
+git switch ios-dualsense
+git pull --ff-only origin ios-dualsense
+bash scripts/sync-ios-dualsense.sh --push
+````
+
+A conflict requires review; abort a local merge with `git merge --abort` if needed. The script and build validate the original trigger source, racing/reset hooks and GameController integration; the build verifies the linked iPhone executable contains the bridge. Actual adaptive-trigger effects still require a test on a physical DualSense controller.
 
 *Disclaimer: This package contains no copyrighted game assets. You must use your own legally obtained Gran Turismo 4 disc image/dump (.iso or .chd) to play
 __________________________________
