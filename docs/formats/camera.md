@@ -162,14 +162,23 @@ that rule; the in-car view is taken to use the same lens.
 camera's byte +0x266 asks, the screen's scale (vf13 0x37A208 into 0x3FB4C0: the screen's +0x4C, with +0x40 applied when asked). The
 in-car and chase views keep +0xC = 90, zoom 1 and +0x266 = 0; every other mount (the roof's, the bumper's, the ride-on places) sets
 +0xC = 2 atan(1 / the mount's zoom) and +0x266 = 1 (0x37B580's path); a lens set from outside (+0x267, the dive's on-board shots) also
-sets +0x266. With K 721.2 for zoom 1 unscaled and 601.0 for the roof's 2.0503 scaled, the screen's scale is 0.4064 (🔎 where it is
-set), so an unscaled zoom z shows tan 0.5916 / z to a side of a 4:3 picture and a scaled one 1.4556 / z (0.5916 / 0.4064: the
+sets +0x266. With K 721.2 for zoom 1 unscaled and 601.0 for the roof's 2.0503 scaled, the screen's scale is 0.4064 (as
+set by the monitor, below), so an unscaled zoom z shows tan 0.5916 / z to a side of a 4:3 picture and a scaled one 1.4556 / z (0.5916 / 0.4064: the
 replay rule above). **By picture** ✔: rendered from the original's own eye and turn in those states (`eye=` of `GT4R_RACE`), the chase
 view's scenery at Tsukuba (the pylon, the yellow wall, the ADVAN banner), the nose view's (the stand's roof, the 150 m board) and the
 roof view's at the Ice Arena (the people, the post, the tents) fall on the original's to a pixel or two across 640 and within a
 few pixels up and down (ours a little lower). **The chase view's place** ✔: in `state_before_first_corner_chase` the eye is 6.07 m
 behind and 1.43 m above the car's origin with the frame pitched 2.7 degrees nose up like the car, which is (0, 1.7, 6) of mount 1 in
 that frame; the view looks along it (the mount's pitch 8 unused), as below.
+
+**Spec II's Monitor settings.** The race (0x26BDB0, addresses in SCUS-97436) gives the camera manager
+(virtual 25, 0x2363D0) a matrix and a scale. At the center monitor the matrix (0x315528) magnifies both axes in
+proportion to D = Zoom × Distance. Distance is in millimeters from the viewer to the screen. The scale (0x3154A0)
+is atan2(Height / 2, D) in radians, about 0.4064 at the usual 4:3 settings. The bumper and chase views use D
+alone. The other mounts and race shots use D times that scale. Here each factor is relative to the preset
+identified by the saved screen dimensions (4:3 by default), so the app keeps its own aspect ratio. At zero
+zoom the projection uses one step (0.01) to keep its width and height. The camera's position and custom
+cameras' lenses stay the same.
 
 ### Chase view (view 1)
 
@@ -558,10 +567,17 @@ from the front at 2 and 1, from behind at START and 0.933 s, then from trackside
 Code: `src/gt4r/race/dive_camera.*`; the tables are read from the program. The playback mode 2 (the manager's mode 8, 0x376AF0):
 
 - **When it cuts** (`DiveController` 0x400A18 at manager +0xB80, from the race's music, `RaceBGMPS2::vf3` / `vf4`): at the markers of
-  track 0 of the playing piece (`.adm`, [sound.md](sound.md); read 1/30 s ahead, 0x33D170) while the next is within 8 s, else every
-  8 s; and on Cross. The seconds to the next marker are the new shot's length T.
-- **The car**: from 240 pictures after the mode's start each cut takes a car at random (0x376B84).
-- **The camera** (0x376638) by nine shares: T over 7.8 s 0x621108, under 2 s 0x6210B8, else 0x6210E0 (a car in the pits 0x621130):
+  track 0 of the playing piece (`.adm`, [sound.md](sound.md)) while the next is within 8 s, otherwise every 8 s, and on Cross.
+  The director reads two steps ahead, 1/30 s at 60 Hz (0x33D170), 1/25 s in a 50 Hz recording (Europe, 0x33D2C8).
+  The seconds to the next marker are the new shot's length T.
+- **The car**: after four seconds a cut can choose another car (240 steps at 0x400BA8, 200 in Europe at 0x400F28).
+- **A pit stop** takes priority over the music's choice of camera. After choosing the car, Dive checks that car's view each
+  step (SCUS-97328 v1.01, 0x376C40, 0x3FD620). Mode 1 cuts to the [pit camera](pit_scene.md)
+  and mode 3 to the forward view from place 0 on the car (0x376778, 0x3767E8). Neither waits for a marker or changes the car.
+  Dive cuts directly between them. A marker that leaves the same car and view in place keeps the shot, with the colors still
+  following the music. The exit shot continues past the lane's end to the next cut (0x376C50 to 0x376C80).
+- **The camera** (0x376638) by nine shares: T over 7.8 s 0x621108, under 2 s 0x6210B8, else 0x6210E0. The test for a fourth
+  table at 0x621130 always returns zero on SCUS-97328 v1.01 (0x35C7C0). The choices are
   on board; round the car in three ways; a fixed camera beside the road in three (`CameraAutoFix`); from above; the rest a roadside
   point of the script.
 - **Roadside point** (0x375F58): the points whose stretch the car is in or within 500 m of, scored (0x3FF1B0) by how the shot's

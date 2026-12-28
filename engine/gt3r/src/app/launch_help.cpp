@@ -22,7 +22,7 @@ const char kOptions[] = R"(Usage: gt3r [disc.iso|disc.chd] [options]
 
   disc.iso|disc.chd      a GT3 disc image (default: the one opened last)
   --screen <id>          open a screen instead of the game (ids below)
-  --hub                  start in Developer options ([app] start = hub)
+  --hub                  start in Developer tools ([app] start = hub)
   --host                 start in Online battle hosting a session; its code is printed
                          (Host (IP) when no relay server is set)
   --join <code>          start in Online battle joining the session with this code
@@ -112,7 +112,7 @@ Testing variables (in the environment, or --env NAME=value):
   GT3R_GTSETTING_SCRIPT=<keys> its keys: up down left right cross triangle l1 r1 wait:<frames>
   GT3R_PRIZE=<event>:<place>   --screen gtprize
   GT3R_RECORDS_KEY=<key>       --screen gtrecords (default mt:M400)
-  GT3R_QUICKRACE=<key=value,...>  --screen quickrace: event car paint mt level course page laps grid catchup race save start
+  GT3R_QUICKRACE=<key=value,...>  --screen quickrace: event car paint mt level course page laps grid tires catchup race save start
   GT3R_MENU=<file>[:<page>[:<focus>]]  --screen menu opens this .pmb or .imgs file
   GT3R_MOVIE=<vol path>        --screen movies plays it (from GT3R_MOVIE_START=<s> seconds)
   GT3R_MOVIE_STILLS=1          --screen movies opens the stills gallery
@@ -182,7 +182,7 @@ void print_launch_help() {
     std::fputs(kOptions, stdout);
     std::printf("\nScreens (--screen <id>; * needs no disc):\n On the home menu\n");
     print_screens(true);
-    std::printf(" Developer options\n");
+    std::printf(" Developer tools\n");
     print_screens(false);
     std::fputs(kVariables, stdout);
     std::fflush(stdout);

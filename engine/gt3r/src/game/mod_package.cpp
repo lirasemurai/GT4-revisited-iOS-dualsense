@@ -22,7 +22,6 @@ namespace {
 
 constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'G', '1', 0};
 constexpr size_t kMaxIni = 64u << 10;
-constexpr size_t kMaxGlb = 16u << 20;
 constexpr size_t kMaxPng = 4u << 20;
 constexpr u32 kMaxImageDim = 2048;
 constexpr size_t kMaxVertices = 500000;
@@ -49,6 +48,11 @@ std::string relative_to(const std::string& root, const std::string& path) {
     return p.substr(r.size());
 }
 
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(u8(c)));
+    return s;
+}
+
 // A value a downloaded definition may set (unset = the donor's, always fine).
 template <class T>
 bool in_range(const std::optional<T>& v, double lo, double hi) {
@@ -70,6 +74,26 @@ bool safe_package_path(const std::string& path) {
         if (++levels > 3) return false;
         if (slash == std::string::npos) break;
         start = slash + 1;
+    }
+    return true;
+}
+
+size_t ModPackage::serialized_size() const {
+    size_t n = sizeof kMagic + 1 + label.size() + 1;
+    for (const File& f : files) n += 1 + f.path.size() + 4 + f.data.size();
+    return n;
+}
+
+bool ModPackage::add_file(const std::string& path, const std::string& source, std::string* error) {
+    const auto file = gt3r::File::open(source);
+    if (!file) return fail(error, "cannot read " + source);
+    const size_t used = serialized_size() + 1 + path.size() + 4;
+    if (used > kMaxPackageBytes || file->size() > kMaxPackageBytes - used)
+        return fail(error, "package exceeds " + std::to_string(kMaxPackageBytes >> 20) + " MiB");
+    try {
+        files.push_back({path, file->read_at(0, size_t(file->size()))});
+    } catch (const FormatError& e) {
+        return fail(error, e.what());
     }
     return true;
 }
@@ -100,26 +124,56 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
         if (rel.empty() || !safe_package_path(rel)) return fail(error, host_path + " is outside the mod folder or has an unusual name");
         for (const ModPackage::File& f : p.files)
             if (f.path == rel) return true;
-        std::optional<Bytes> data = read_host_file(host_path);
-        if (!data) return fail(error, "cannot read " + host_path);
-        p.files.push_back({rel, std::move(*data)});
-        return true;
+        return p.add_file(rel, host_path, error);
     };
-    if (!add(m->file) || !add(m->picture) || !add(m->thumb) || !add(m->logo)) return std::nullopt;
-    for (const std::string& body : m->model_files)
-        if (!add(body)) return std::nullopt;
-    return serialize_mod_package(p);
+    // What the definition names, by key, for the messages: a package holds each path once whatever its capitals, so two
+    // names that differ only in them cannot both travel.
+    std::vector<std::pair<std::string, const std::string*>> named = {
+        {"the definition", &m->file},     {"[dealer] picture", &m->picture}, {"[dealer] thumb", &m->thumb},
+        {"[dealer] logo", &m->logo},      {"[model] tire", &m->tire},        {"[model] tire_front", &m->tire_front},
+        {"[model] tire_rear", &m->tire_rear}};
+    for (const std::string& body : m->model_files) named.push_back({"its body", &body});
+    for (size_t i = 0; i < named.size(); ++i)
+        for (size_t j = 0; j < i; ++j) {
+            const std::string &a = *named[i].second, &b = *named[j].second;
+            if (a.empty() || b.empty() || a == b || lower(relative_to(root, a)) != lower(relative_to(root, b))) continue;
+            fail(error, named[j].first + " " + relative_to(root, b) + " and " + named[i].first + " " + relative_to(root, a) +
+                            " differ only in capitals: write them the same way");
+            return std::nullopt;
+        }
+    for (const auto& [key, host_path] : named) {
+        if (!add(*host_path)) return std::nullopt;
+        // A tire picture this game cannot draw would make the others refuse the car: say which one, and why.
+        if (key.starts_with("[model] tire") && !host_path->empty()) {
+            const std::string rel = relative_to(root, *host_path);
+            const auto it = std::find_if(p.files.begin(), p.files.end(), [&](const ModPackage::File& f) { return f.path == rel; });
+            const ByteSpan data = it == p.files.end() ? ByteSpan{} : ByteSpan(it->data);
+            std::string why;
+            if (const auto sz = png_size(data); !sz || sz->first > kMaxImageDim || sz->second > kMaxImageDim)
+                why = "not a PNG of at most 2048 x 2048";
+            else try {
+                    decode_png(data, kMaxImageDim);
+                } catch (const std::exception& e) {
+                    why = e.what();
+                }
+            if (!why.empty()) {
+                fail(error, key + " " + relative_to(root, *host_path) + ": " + why);
+                return std::nullopt;
+            }
+        }
+    }
+    return serialize_mod_package(std::move(p));
 }
 
-Bytes serialize_mod_package(const ModPackage& in) {
+Bytes serialize_mod_package(ModPackage p) {
     // Canonical order (the definition first, then by path) so the same car always hashes the same.
-    ModPackage p = in;
     std::stable_sort(p.files.begin(), p.files.end(), [](const ModPackage::File& a, const ModPackage::File& b) {
         bool ai = a.path.rfind("cars/", 0) == 0 && ext_of(a.path) == "ini", bi = b.path.rfind("cars/", 0) == 0 && ext_of(b.path) == "ini";
         if (ai != bi) return ai;
         return a.path < b.path;
     });
     net::Writer w;
+    w.data.reserve(p.serialized_size());
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 8));
     w.str(p.label);
     w.u8_(u8(p.files.size()));
@@ -128,7 +182,7 @@ Bytes serialize_mod_package(const ModPackage& in) {
         w.u32_(u32(f.data.size()));
         w.bytes(f.data);
     }
-    return w.data;
+    return std::move(w.data);
 }
 
 std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
@@ -159,11 +213,9 @@ std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
             if (f.path != "cars/" + p.label + ".ini") return bad("the definition must be cars/" + p.label + ".ini");
             if (size > kMaxIni) return bad("definition too large");
             ++inis;
-        } else if (e == "glb") {
-            if (size > kMaxGlb) return bad(f.path + " is larger than 16 MB");
         } else if (e == "png") {
             if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
-        } else {
+        } else if (e != "glb") { // the package limit bounds models, check_package_contents checks geometry and textures
             return bad("file type not allowed: " + f.path);
         }
         ByteSpan d = r.bytes(size);
@@ -232,12 +284,17 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     for (const std::string& b : data::model_files_of(*def))
         if (!safe_package_path(b)) return fail(error, "unsafe reference '" + b + "'");
     const std::array<std::string, data::kCarScenes> bodies = data::resolve_model_files(*def);
-    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo};
+    // (An unused [model] tire, beside both axles' own, travels not: data::tire_used.)
+    static const std::string none;
+    const std::string& tire = data::tire_used(*def) ? def->tire : none;
+    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo, &tire, &def->tire_front, &def->tire_rear};
     for (const std::string& b : bodies) named.push_back(&b);
+    std::set<std::string> lowered;
     for (const std::string* s : named)
         if (!s->empty()) {
             if (!safe_package_path(*s)) return fail(error, "unsafe reference '" + *s + "'");
-            refs.insert(*s);
+            if (refs.insert(*s).second && !lowered.insert(lower(*s)).second)
+                return fail(error, "the definition names " + *s + " twice in different capitals");
         }
     std::set<std::string> others;
     for (const ModPackage::File& f : p.files)
@@ -245,7 +302,7 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     if (refs != others) return fail(error, "the package's files do not match what the definition references");
     for (const std::string& b : bodies)
         if (!b.empty() && ext_of(b) != "glb") return fail(error, "the body must be a .glb file");
-    for (const std::string* s : {&def->picture, &def->thumb, &def->logo})
+    for (const std::string* s : std::initializer_list<const std::string*>{&def->picture, &def->thumb, &def->logo, &tire, &def->tire_front, &def->tire_rear})
         if (!s->empty() && ext_of(*s) != "png") return fail(error, "pictures must be .png files");
     return check_package_contents(p, error);
 }

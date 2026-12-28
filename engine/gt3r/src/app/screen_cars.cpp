@@ -1,13 +1,13 @@
 // Car viewer: every car listed in cars/.list, decoded from cars/day/<id>
 // (body LOD 0 + wheels) and shown in the shared 3D model viewer.
 
+#include "app/disc_text.h"
 #include "sim/car_spec.h"
 #include "app/app.h"
 #include "app/screen_model_viewer.h"
 #include "app/screen_registry.h"
 #include "formats/model/car_model.h"
 #include "formats/model/wheel_spec.h"
-#include "formats/text/charset.h"
 #include "game/data/car_database.h"
 
 #include <memory>
@@ -50,8 +50,9 @@ public:
         // UTF-8 for this font).
         auto db = std::make_shared<data::CarDatabase>();
         bool have_db = app.vfs() && db->load(*app.vfs());
-        auto name = [](const data::Car* c) {
-            return c ? text::game_text_to_utf8(c->latin_name, nullptr) : std::string();
+        const auto jis = app.vfs() ? disc_characters(*app.vfs()) : text::JisTable{};
+        auto name = [&](const data::Car* c) {
+            return c ? text::game_text_for_ui(c->latin_name, &jis) : std::string();
         };
         for (const std::string& id : ids) {
             const data::Car* car = have_db ? db->car_by_model(id) : nullptr;
@@ -82,6 +83,9 @@ public:
                 static std::optional<Bytes> rim;
                 rim = opt.body_mod.wheel.empty() ? std::nullopt : a.vfs()->read("wheel/" + opt.body_mod.wheel);
                 if (rim) opt.wheel_override = *rim;
+                if (opt.body_mod.own_rear_wheel() && !opt.body_mod.wheel_rear.empty()) // (a rear rim of its own)
+                    if (auto rear = a.vfs()->read("wheel/" + opt.body_mod.wheel_rear))
+                        opt.body_mod.rear_rim = std::make_shared<const Bytes>(std::move(*rear));
                 opt.other_tyre = [&a, &model] { return menu_tyre([&a](const std::string& p) { return a.vfs()->read(p); }, model); };
                 scene::Model m = load_car_model(*data, opt, label);
                 if (auto spec = sim::build_car_spec(*db, label)) stand_on_ground(m, spec->axle[0].ride_height);

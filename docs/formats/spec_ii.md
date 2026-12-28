@@ -179,8 +179,15 @@ comes first (✔ the original's B-1 Ranking page).
   four boards, up to 30 characters, with digits, spaces and marks. With a saved game the opening follows at once. The language sets a new
   game's units: miles and HP in English, kilometers and CH, PS or CV in the others. A language changed in Options leaves the units.
 - **Settings kept in a text.** Spec II keeps its own settings in the option `entrance_addr` as `key=value` pairs with `;` between
-  them: `r` randomizer bits; `o`, `u`, `t`, `as` assist overrides (-1 none); `so` owned cars highlighted; `vm` display mode (0 normal, 1 480p, 2 1080i);
-  `c` camera bits (1 bonnet, 2 interior, 4 loose chase, 8 roof); `g` gauge (-1, 0, 1); `tm` transmission volume (0 .. 3).
+  them. `r` holds the randomizer bits, `o`, `u` and `t` the driving assists, `as` the A-spec reward, `so` the highlight for owned cars,
+  `vm` the display mode (0 normal, 1 480p, 2 1080i), `c` the camera bits (1 bonnet, 2 interior, 4 loose chase, 8 roof),
+  `g` the gauge (-1, 0, 1) and `tm` the transmission volume (0 .. 3).
+- **Driving assists.** `GTmodeProject::refreshRideCar` applies `o` to oversteer ASM, `u` to understeer ASM and `t` to traction control.
+  Each independently keeps the car's setting (-1), turns it off (0) or sets level 1 (1). Off writes zero. Level 1 writes 2 to
+  both indices of the corresponding ASM pair (equipment +0x157 and +0x159) or the fitted TCSC row's +6 to equipment +0x156.
+  A refresh increments the positive ASM variables in the running project, so another refresh can raise the level again.
+  [Online battle](../specs/net.md) starts from the saved choices each time and applies them to a race copy.
+  All 27 combinations agree with the first refresh on all 744 cars as sold.
 - **Title.** Arcade, Gran Turismo Mode, Replay Theater, Options, the credits and Spec II's own credits (two pages: `textdata/c1.txt`
   and a picture with a code).
 - **Arcade.** Single Race, Time Trial, 2-Player Battle; no LAN battle and no online item. All courses (20, 13, 12, 7 by category) and
@@ -192,6 +199,8 @@ comes first (✔ the original's B-1 Ranking page).
 - **Other options.** Sound has the transmission's volume. Screen tries 480p or 1080i for 15 s and asks to keep it. Monitor holds zoom
   (0 .. 5), distance (200 .. 1200), width and height (100 .. 2500), aspect and scale (0 .. 5) and borders (0 .. 300). Secret holds the car, course and
   opponent limits and the special tuner. Language shows only with more than one language and not during an event.
+  Here Screen opens Display Settings. Monitor keeps Zoom and Distance, the two controls for the race camera.
+  The other monitor values stay in the save. The app sets the picture's shape and size.
 - **quick-challenge.** The program's sequence "challenge" shows this project. Nothing on the disc starts it.
 - **Two handlers for one button.** The Screen page's file also gives Arcade Options' Cancel an `onActivate`, the same as the Arcade
   page's own; coming later, it is the one that runs. Options has no Network tile, so the Network page's handlers never run.
@@ -251,6 +260,10 @@ comes first (✔ the original's B-1 Ranking page).
 - **Event window and car page keys.** Select opens and shuts the window's list of cars that may enter. On a dealer's car page Start hides
   the list and the page's lines (the car alone; the list moved to y 900, so the pointer goes out of sight below the screen) and
   shows them again; L1 and R1 move the list ten cars, held at its ends.
+- **Car zoom.** In `BuyCarRoot`, `CarViewRoot`, `CarPaintRoot` and `EventCourseRoot`, the page's `onTick` watcher reads the
+  vertical right stick (pad 0, channel 1) and eases the car face's `view_angle` toward the chosen zoom. Up brings the car closer,
+  down moves it away, and centering the stick restores the starting view. The page's `zoom_range` sets the travel.
+  The wheel and a pinch over the car hold that same input until the player moves the stick or leaves the page.
 - **Button codes.** Five pages have a key sequence of their own (`craft_command`; a wrong key starts it again, the calendar must have
   begun): the map's (fourteen keys, the arrows then L1 R1; the arrows also move the map's focus) gives 10,000,000 Cr; the License
   Center's (eight) gold on all sixteen tests of the focused license, a day each; a license's page of tests (eight) gold on the
@@ -302,6 +315,14 @@ comes first (✔ the original's B-1 Ranking page).
 - **Cars.** 744 cars. New bodies: `fpv_0003`, `hydi0008`..`hydi0010`, `lxus0011`, `mazd0093` (with an open one), `peug0013`, `vxhl0001`,
   `vxhl0002`; `hydi0007` is on the disc without a car. `ttho0005` has paint rows without a car. Most other bodies differ from the base
   game's in their camera mounts only.
+- **Jay Leno Tank Car '03 (intentional difference).** Spec II's open race file (`car/open/jay_0001`) is identical to
+  `car/lod/jay_0001`, with cockpit kind 0 and no driver. This holds from 1.0 through 1.10. GT4 Revisited restores the
+  online public test's open cockpit kind 6 in the race's in-memory copy. The driver from `character/classic2.mdl`
+  uses the car's existing seat, steering wheel and gear lever positions. The wheel turns with the driver's hands.
+  The stock gearbox uses a selector (kind 4) with one position for all forward gears and another for reverse.
+  A mod's replacement file takes precedence. See `disc_spec_ii_tank_car_driver`.
+- **Auto Union V16 Type C Streamline '37.** The seat stays empty in races, as on the online public test.
+  Its [embedded driver set](model.md#the-driver-in-the-car-0x34) is incomplete even though its showroom file has a complete one.
 - **Bodies without their driver or swapped.** `ford0013` and `nike0001` have no driver. `chry0001` and `toyt0030` have another race body
   but the old paint file, whose changes are put on the whole car file wherever they fall.
 - **Paints.** More paints than the base game: `bmw_0010 bmw_0014 dodg0002 fdeu0007 lnca0005 mbnz0018 nism0002 niss0033 re__0001 re__0006

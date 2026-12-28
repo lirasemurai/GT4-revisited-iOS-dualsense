@@ -30,7 +30,8 @@ namespace gt3r::game {
 
 namespace {
 
-constexpr u8 kVersion = 1;
+constexpr u8 kVersion = 2; // protocol 8 includes wheel offers
+constexpr u8 kArcadePackage = 32; // lobby flag, after the colour and livery
 
 // Every CarSettings value in a fixed order (encode / decode walk the same list).
 template <class F>
@@ -87,23 +88,20 @@ Bytes encode_online_car(const OnlineCar& c) {
     } else if (c.kind == OnlineCar::Kind::Arcade) {
         w.str(c.arcade);
     }
+    if (!write_wheel_offers(w, c.wheels)) return {};
     if (!c.digest) return w.data;
-    w.bytes(*c.digest); // trailing: older games stop reading before it
-    // A mod car's donor and a garage mod car's package after the digest: 0.5.0 ignores what follows the digest. Only with
-    // a digest, which the decoder would otherwise take these bytes for (the lobby always sends one).
-    // Then a disc, mod or arcade car's lobby tires and settings (a mod car's donor first, empty or not, which 0.5.0 and later
-    // read before them): u8 tire type (0xFF: the car's own), u8 flags (1: settings follow), the settings. Older games ignore
-    // them (their digest of the car then differs from ours).
-    // Flag 2: a custom colour follows the settings (u8 R, G, B); games before it stop reading after the settings.
-    // Flag 4: a livery's package follows (string hash, u32 size).
-    // A mod car's are flags 8 (colour) and 16 (livery): games before them refuse a mod car with flags 2 or 4, and pass
-    // over these (they show its own paint).
+    w.bytes(*c.digest);
+    // Packages and donor labels accompany the digest. Lobby flags 1, 2 and 4
+    // select tuning, color and livery. Mod cars use 8 and 16 for color and livery.
     const bool mod = c.kind == OnlineCar::Kind::Mod;
     const bool paintable = c.kind != OnlineCar::Kind::Garage;
     const bool color = c.color && paintable;
     const bool livery = paintable && package_hash(c.livery);
-    const bool lobby =
-        c.kind != OnlineCar::Kind::Garage && (c.tires >= 0 || (c.tune && c.kind != OnlineCar::Kind::Arcade) || color || livery);
+    // add_mod_car builds the arcade record under the mod's own label. A disc variant with a
+    // different label cannot be installed from a package for its base car.
+    const bool arcade_package = c.kind == OnlineCar::Kind::Arcade && c.arcade == c.car && !c.package.empty();
+    const bool tune = c.tune && c.kind != OnlineCar::Kind::Arcade;
+    const bool lobby = paintable && (c.tires >= 0 || tune || color || livery || arcade_package);
     if (c.kind == OnlineCar::Kind::Garage && !c.package.empty()) {
         w.str(c.package);
         w.u32_(c.package_size);
@@ -113,8 +111,8 @@ Bytes encode_online_car(const OnlineCar& c) {
     }
     if (lobby) {
         w.u8_(c.tires >= 0 ? u8(c.tires) : u8(0xFF));
-        const bool tune = c.tune && c.kind != OnlineCar::Kind::Arcade;
-        w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0));
+        w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0) |
+              (arcade_package ? kArcadePackage : 0));
         if (tune) {
             sim::CarSettings t = *c.tune;
             each_setting(t, [&](int& v) { w.u32_(u32(s32(v))); });
@@ -125,33 +123,13 @@ Bytes encode_online_car(const OnlineCar& c) {
             w.str(c.livery);
             w.u32_(c.livery_size);
         }
+        if (arcade_package) {
+            w.str(c.package);
+            w.u32_(c.package_size);
+            w.str(c.donor);
+        }
     }
     return w.data;
-}
-
-Bytes encode_online_car_extra(const OnlineCarExtra& e) {
-    net::Writer w;
-    w.u8_(1); // (its version)
-    w.str(e.wheel);
-    w.str(e.wheel_package);
-    w.u32_(e.wheel_package_size);
-    return w.data;
-}
-
-std::optional<OnlineCarExtra> decode_online_car_extra(ByteSpan data) {
-    if (data.size() > 512) return std::nullopt;
-    net::Reader r(data);
-    if (r.u8_() != 1) return std::nullopt;
-    OnlineCarExtra e;
-    e.wheel = r.str();
-    e.wheel_package = r.str();
-    e.wheel_package_size = r.u32_();
-    if (!r.ok()) return std::nullopt;
-    if (!e.wheel.empty() && !valid_wheel_label(e.wheel)) return std::nullopt;
-    if (!e.wheel_package.empty() &&
-        (e.wheel.empty() || !package_hash(e.wheel_package) || e.wheel_package_size == 0 || e.wheel_package_size > kMaxPackageBytes))
-        return std::nullopt;
-    return e; // (anything after it: a later game's, ignored)
 }
 
 std::optional<OnlineCar> decode_online_car(ByteSpan data) {
@@ -174,21 +152,22 @@ std::optional<OnlineCar> decode_online_car(ByteSpan data) {
         c.engine_wear_m = r.f32_();
         c.oil_m = r.f32_();
         c.wheel = r.str();
+        if (!c.wheel.empty() && !valid_wheel_label(c.wheel)) return std::nullopt;
     } else if (c.kind == OnlineCar::Kind::Mod) {
         c.package = r.str();
         c.package_size = r.u32_();
-        if (!package_hash(c.package)) return std::nullopt;
+        if (!c.package.empty() && !package_hash(c.package)) return std::nullopt;
     } else if (c.kind == OnlineCar::Kind::Arcade) {
         c.arcade = r.str();
         if (c.arcade.empty()) return std::nullopt;
     }
+    if (!read_wheel_offers(r, c.wheels)) return std::nullopt;
     if (r.remaining() >= 32) { // the spec digest (absent from older games' descriptors)
         ByteSpan d = r.bytes(32);
         c.digest.emplace();
         std::copy(d.begin(), d.end(), c.digest->begin());
     }
-    // A garage mod car's package, a mod car's donor (absent from older games' descriptors: no package, the donor not
-    // known). Anything after them is ignored.
+    // A garage mod car's package and a mod car's donor precede the optional lobby fields.
     if (c.digest && c.kind == OnlineCar::Kind::Garage && r.remaining() > 0) {
         c.package = r.str();
         c.package_size = r.u32_();
@@ -218,10 +197,17 @@ std::optional<OnlineCar> decode_online_car(ByteSpan data) {
         if (flags & (mod ? 16 : 4)) {
             c.livery = r.str();
             c.livery_size = r.u32_();
-            if (!package_hash(c.livery) || c.livery_size == 0 || c.livery_size > kMaxLiveryBytes + 64 * 1024) return std::nullopt;
+            if (!package_hash(c.livery) || c.livery_size == 0 || c.livery_size > kMaxLiveryBytes) return std::nullopt;
+        }
+        if (c.kind == OnlineCar::Kind::Arcade && (flags & kArcadePackage)) {
+            if (c.arcade != c.car) return std::nullopt;
+            c.package = r.str();
+            c.package_size = r.u32_();
+            c.donor = r.str();
+            if (!package_hash(c.package) || c.package_size == 0 || c.package_size > kMaxPackageBytes) return std::nullopt;
         }
     }
-    if (!r.ok() || c.car.empty()) return std::nullopt;
+    if (!r.ok() || c.car.empty() || c.package_size > kMaxPackageBytes) return std::nullopt;
     return c;
 }
 
@@ -746,7 +732,7 @@ CarFacts online_car_facts(const data::CarDatabase& db, const GtData* gd, const O
     if (c.kind == OnlineCar::Kind::Arcade && gd) f.arcade_class = arcade_class_of(*gd, c.arcade);
     if (c.kind == OnlineCar::Kind::Mod) // a mod car's own [arcade] class
         if (const data::ModCar* m = db.mod_car(c.car)) f.arcade_class = arcade_class_index(m->arcade_class);
-    f.mod = online_car_is_mod(c) || db.mod_car(c.car); // (a garage mod car before its package is filled in)
+    f.mod = online_car_is_mod(c) || db.mod_car(c.car); // (a garage or arcade mod car before its package is filled in)
     if (!car) return f;
     f.known = true;
     f.category = car->bytes.size() > 0xF1 ? car->bytes[0xF1] : 0;

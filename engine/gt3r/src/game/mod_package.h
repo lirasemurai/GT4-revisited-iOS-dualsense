@@ -6,20 +6,20 @@
 // A car exported from a disc (data::ModCar::exported) has no package: its files are that disc's.
 //
 // A package is the car's definition file (cars/<label>.ini) and the files it references
-// (the glTF bodies its menus and races draw, and its pictures), with paths relative to the mod folder, as one blob. The
+// (the glTF bodies its menus and races draw, its pictures and its tire pictures), with paths relative to the mod folder, as one blob. The
 // SHA-256 of the blob is the package's identity: the lobby advertises it, the download is
 // checked against it, and the install folder is named after it.
 //
 // Packages come from other players, so everything is checked before it is written or
 // loaded (validate_mod_package):
-// - structure: magic, at most 8 files, 32 MB total, per-type size caps; plain relative
+// - structure: magic, at most 11 files, kMaxPackageBytes total, per-type size caps; plain relative
 //   paths (letters, digits, '.', '_', '-', at most 3 levels, no "..", no absolute or
 //   hidden names);
 // - only cars/<label>.ini (exactly one), .glb and .png files: a package can only add a
 //   car, never replace a game file (ordinary mods can, a download cannot);
 // - the definition parses, names the advertised label, its donor car is on this disc, its
 //   values are in plausible ranges, and the files it draws (its bodies by scene,
-//   data::resolve_model_files, and pictures) are exactly the package's other files;
+//   data::resolve_model_files, and pictures, its tires' too) are exactly the package's other files;
 // - pictures: PNG, at most 2048 x 2048 (checked before decoding), decode cleanly;
 // - the body: a GLB that loads with embedded textures of at most 2048 x 2048 and at most
 //   500,000 vertices.
@@ -29,6 +29,7 @@
 // system's media scan) reads only what our encoders wrote.
 
 #include "base/bytes.h"
+#include "net/package_limits.h"
 
 #include <optional>
 #include <string>
@@ -48,19 +49,24 @@ struct ModPackage {
         std::string path; // relative to the mod folder, '/' separated
         Bytes data;
     };
-    std::string label; // the car
+    std::string label; // the car, wheels or course
     std::vector<File> files;
+
+    // The car and wheel formats have the same file headers. Check the remaining
+    // space before reading each model, including its path and the package header.
+    size_t serialized_size() const;
+    bool add_file(const std::string& path, const std::string& source, std::string* error);
 };
 
-constexpr size_t kMaxPackageBytes = 32u << 20;
-constexpr size_t kMaxPackageFiles = 8;
+constexpr size_t kMaxPackageBytes = net::kMaxPackage;
+constexpr size_t kMaxPackageFiles = 11; // the definition, 4 bodies (one per scene), 3 dealer pictures, 3 tire pictures
 
 // The package of an installed mod car (nullopt with *error when the car is no mod car or a
 // file is missing).
 std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& vfs, const std::string& label,
                                        std::string* error = nullptr);
 
-Bytes serialize_mod_package(const ModPackage& p);
+Bytes serialize_mod_package(ModPackage p);
 // Structure only (magic, counts, sizes, paths, file types).
 std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error = nullptr);
 // Everything (see above), against this machine's database.

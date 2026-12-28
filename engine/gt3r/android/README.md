@@ -20,8 +20,12 @@ checkout supplies both SDL's Java glue (`org.libsdl.app`) and the native
 library, so the two always match. The engine's root `CMakeLists.txt` builds
 `libmain.so`, which `GT3Activity` loads.
 
-It applies one change to SDL, `sdl-pipeline-cache.patch`: the Vulkan device
-keeps the pipelines it builds in a file in the user data folder
+Both the phone and Quest builds apply `sdl-vulkan-compute-sampling.patch` so
+Vulkan synchronizes texture sampling in compute shaders. Gradle supplies SDL
+directly to CMake, so `fetch-sdl.sh` applies the patch even for an existing checkout.
+
+The phone and tablet build also applies `sdl-pipeline-cache.patch`. The Vulkan
+device keeps the pipelines it builds in the user data folder
 (`vulkan_pipelines.cache`), so later starts skip building them again. A file
 from another GPU or driver version is not used.
 
@@ -38,24 +42,27 @@ The APK carries the license, the third-party notices and the licenses for the fo
    others) work immediately. The phone's accelerometer is available as the
    `tilt` binding source for steering.
 
-The Android back button acts as Triangle (back). Without a controller,
-on-screen touch controls appear: a D-pad and face buttons in menus, and a
-Left / Right steering buttons (or drag / tilt with `[touch] steering`), pressure
-pedals and shift buttons while racing. They hide when a controller is used.
-See [docs/INPUT.md](../docs/INPUT.md#touch-controls-phones-and-tablets).
-**Settings → Controls → Phone vibration** (off by default) sends player 1's
+In the Revisited launcher, tap a row to open it. Swipe a list and tap once
+to stop it, or drag a slider sideways to adjust its value. In **Car database**,
+the list and details scroll separately. Choose **Index** for two columns of
+cars. Android Back returns to the previous page.
+
+The game's own menus use the on-screen D-pad and buttons. Racing adds steering
+buttons (or drag or tilt), pedals and shift buttons. These controls hide when
+a controller is used. See [Touch controls](../docs/INPUT.md#touch-controls-phones-and-tablets).
+**Settings → Rumble & FFB → Phone vibration** (off by default) sends player 1's
 rumble to the device's own motor while the controls in use have none (touch,
 or a controller without rumble).
 
 Phones and tablets start with dynamic resolution on and 2× MSAA
 (**Settings → Display**).
 
-**Limit to 60 fps** is on by default. Turn it off to ask for the display's fastest mode.
-**Thermal control** defaults to **Automatic**. If the phone warms up or a race or replay
-consistently misses frames, the game can step down to a rate it can keep. It tries faster
-rates again once the phone has cooled. On a screen running at 60 Hz there may be no lower
-step. Choose **Off** to leave the frame rate to the usual settings. Neither choice changes
-**Limit to 60 fps**.
+**Settings → Display → Frame rate target** defaults to **60 fps**. The 90 and 120 fps targets
+appear when the display offers matching modes at its current resolution. **Unlimited** requests
+the fastest mode. **Thermal control** defaults to **Automatic**, which limits Unlimited to
+that mode's refresh rate. As the phone warms up, Automatic can lower high targets in steps down
+to 60 fps. It tries faster rates again as the phone cools. The 30 and 60 fps targets stay fixed.
+Choose **Off** with **Unlimited** and VSync off to run uncapped.
 
 The performance benchmark, Film replays and video export keep their own timing.
 `gt3r.log` lists the available steps and records each change.
@@ -66,6 +73,13 @@ and tilt, back button, home and resume (the race pauses), rotation,
 and the system file picker. On real devices: menus and races on a Galaxy A15
 5G (the low-end baseline) and other Android devices. Status and testing tips:
 [docs/dev/PLATFORMS.md](../docs/dev/PLATFORMS.md).
+
+To test the disc picker, cancel once, then pick an image and check that it opens again on
+the next launch. To test process recovery, leave Files in front, run
+`adb shell am kill org.gt3revisited.gt3r` and check that
+`adb shell pidof org.gt3revisited.gt3r` returns nothing. Choose an image in Files.
+The new process should log `Disc picker returned an image` once. A text file named
+`Test.iso` should show a disc error and let you choose again.
 
 ## Meta Quest (VR)
 

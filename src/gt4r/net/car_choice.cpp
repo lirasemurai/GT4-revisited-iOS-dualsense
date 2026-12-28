@@ -1,10 +1,12 @@
 #include "gt4r/net/car_choice.h"
 
 #include "gt4r/formats/db/mod_cars.h"
+#include "gt4r/formats/db/mod_wheels.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/convert.h"
 #include "gt4r/sim/race_tires.h"
 #include "gt4r/sim/showroom.h"
+#include "vfs/mod_wheels.h"
 
 #include <algorithm>
 #include <cstring>
@@ -13,6 +15,13 @@
 namespace gt4r::net {
 
 namespace {
+
+// A garage car may use a downloaded wheel or the stock one here. No other missing
+// equipment qualifies, even another WHEEL row with a different label.
+bool fitted_mod_wheel(const CarChoice& c) {
+    return c.garage && !c.wheel.empty() && c.equipment.part(sim::Equipment::Wheel) ==
+           db::part_id(u32(db::PartTable::Wheel), db::mod_row_id(c.wheel, "WHEEL", 0));
+}
 
 u64 fnv(ByteSpan b, u64 h = 0xCBF29CE484222325ull) {
     for (u8 v : b) h = (h ^ v) * 0x100000001B3ull;
@@ -76,6 +85,13 @@ constexpr std::pair<u32, u32> kSettings[] = {
     {sim::Equipment::Dampers, sim::Equipment::BallastPlace + 1},            // dampers, bars, differential, aids, ballast
 };
 
+void with_equipment(CarChoice& c, const sim::Equipment& eq) {
+    if (!c.garage) c.garage = c.lobby_setup = true, c.condition = new_condition(), c.tire = -1;
+    c.equipment = eq;
+}
+
+constexpr u8 kAsccLimits[4] = {0x04, 0x0A, 0x0F, 0x15};
+
 } // namespace
 
 std::array<u8, 0x20> new_condition() {
@@ -121,8 +137,7 @@ std::string settings_problem(db::SpecDb& db, const sim::Program& program, const 
     for (u32 i = 0; i < 8; ++i) byte(E::Dampers + i, 1, at(susp, kDamper[i]), "dampers");
     byte(E::AntiRollFront, 1, at(susp, 0x66), "anti-roll bars"), byte(E::AntiRollRear, 1, at(susp, 0x6A), "anti-roll bars");
     // (0: the aid off.)
-    static constexpr u8 kAscc[4] = {0x04, 0x0A, 0x0F, 0x15};
-    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, 0, ascc.empty() ? 0 : at(ascc, kAscc[i]), "ASM");
+    for (u32 i = 0; i < 4; ++i) byte(E::AsccIndices + i, 0, ascc.empty() ? 0 : at(ascc, kAsccLimits[i]), "ASM");
     byte(E::TcscIndex, 0, tcsc.empty() ? 0 : at(tcsc, 6), "TCS");
     byte(E::Ballast, 0, 200, "ballast");
     if (const int place = gt3r::s8(eq.b(E::BallastPlace)); (place < -50 || place > 50) && why.empty()) why = "a setting out of its range (ballast)";
@@ -165,23 +180,28 @@ std::string settings_text(const sim::Equipment& eq) {
 bool CarChoice::operator==(const CarChoice& o) const {
     return label == o.label && paint == o.paint && tire == o.tire && garage == o.garage && lobby_setup == o.lobby_setup && equipment.bytes == o.equipment.bytes && condition == o.condition &&
            automatic == o.automatic && asm_on == o.asm_on && tcs_on == o.tcs_on && wheel_aid == o.wheel_aid && driver == o.driver && digest == o.digest &&
-           package == o.package && package_size == o.package_size && donor == o.donor && livery == o.livery && livery_size == o.livery_size && colour == o.colour;
+           package == o.package && package_size == o.package_size && donor == o.donor && livery == o.livery && livery_size == o.livery_size && colour == o.colour &&
+           wheel == o.wheel && wheels == o.wheels;
 }
 
-void write_choice(gt3r::net::Writer& w, const CarChoice& c) {
+bool write_choice(gt3r::net::Writer& w, const CarChoice& c) {
     w.str(c.label);
     w.u8_(c.paint);
     w.u8_(u8(c.tire + 1));
-    w.u8_(u8((c.automatic ? 1 : 0) | (c.asm_on ? 2 : 0) | (c.tcs_on ? 4 : 0) | (c.wheel_aid ? 8 : 0) | (c.garage ? 16 : 0) | (c.garage && c.lobby_setup ? 32 : 0)));
+    w.u8_(u8((c.automatic ? 1 : 0) | (c.asm_on ? 2 : 0) | (c.tcs_on ? 4 : 0) | (c.wheel_aid ? 8 : 0) |
+             (c.garage ? 16 : 0) | (c.garage && c.lobby_setup ? 32 : 0) | (!c.wheel.empty() ? 64 : 0)));
     w.u8_(c.driver);
     w.u32_(u32(c.digest)), w.u32_(u32(c.digest >> 32));
     if (c.garage) {
         w.bytes(c.equipment.bytes);
         w.bytes(c.condition);
     }
+    if (!c.wheel.empty()) w.str(c.wheel);
+    if (!gt3r::game::write_wheel_offers(w, c.wheels)) return false;
     // A mod car's package after the rest (a reader that knows none stops before it).
     if (!c.package.empty()) w.u8_('P'), w.str(c.package), w.u32_(c.package_size), w.str(c.donor);
     else if (!c.donor.empty()) w.u8_('D'), w.str(c.donor); // (a mod car that cannot be shared: what stands in for it)
+    return true;
 }
 
 bool read_choice(gt3r::net::Reader& r, CarChoice& c, u8* next) {
@@ -201,11 +221,15 @@ bool read_choice(gt3r::net::Reader& r, CarChoice& c, u8* next) {
         std::copy(eq.begin(), eq.end(), c.equipment.bytes.begin());
         std::copy(cond.begin(), cond.end(), c.condition.begin());
     }
+    c.wheel = (flags & 64) ? r.str() : std::string{};
+    if ((flags & 64) && (!gt3r::valid_wheel_label(c.wheel) || !fitted_mod_wheel(c))) return false;
+    if (!gt3r::game::read_wheel_offers(r, c.wheels)) return false;
+    if (!c.wheel.empty() && !c.wheels.empty() && (c.wheels.size() != 1 || c.wheels.front().label != c.wheel)) return false;
     c.package.clear(), c.package_size = 0, c.donor.clear();
     if (r.ok() && r.remaining() > 0) {
         if (const u8 tag = r.u8_(); tag == 'P') {
             c.package = r.str(), c.package_size = r.u32_(), c.donor = r.str();
-            if (c.package.size() != 64 || c.donor.size() >= 0x40) return false;
+            if (c.package.size() != 64 || c.package_size > gt3r::net::kMaxPackage || c.donor.size() >= 0x40) return false;
             if (next && r.ok() && r.remaining() > 0) *next = r.u8_();
         } else if (tag == 'D') {
             c.donor = r.str();
@@ -233,7 +257,9 @@ std::optional<sim::Equipment> CarBuilder::raced(const CarChoice& c, int course_k
             if (why) *why = "the car's parts are another car's";
             return std::nullopt;
         }
+        const auto stock_wheel = eq.part(sim::Equipment::Wheel);
         eq = c.equipment;
+        if (fitted_mod_wheel(c) && !db_.mod_wheels().find(c.wheel)) eq.set_part(sim::Equipment::Wheel, stock_wheel);
     }
     sim::fit_race_tires(db_, read_, eq, course_kind, c.garage ? -1 : c.tire);
     eq.set_b(0x18, c.paint);
@@ -263,7 +289,7 @@ std::string CarBuilder::problem(const CarChoice& c) const {
             const db::PartId id = c.equipment.part(s.slot);
             if (id == db::kNoPart || id == stock.part(s.slot)) continue;
             if (db::part_table(id) != u32(s.table)) return std::string("a part of the wrong kind (") + db::part_table_name(u32(s.table)) + ")";
-            // (a wheel fits any car; the database's row must be there)
+            if (s.slot == sim::Equipment::Wheel && fitted_mod_wheel(c)) continue; // raced() uses stock if missing
             if (db::part_row(db_, id).empty()) return std::string("a part this disc does not have (") + db::part_table_name(u32(s.table)) + ")";
             if (s.table == db::PartTable::Wheel || s.table == db::PartTable::Wing) continue;
             if (std::none_of(fit.begin(), fit.end(), [&](const sim::FittingPart& f) { return f.part == id; }))
@@ -332,9 +358,31 @@ bool CarBuilder::put_on_settings(CarChoice& c, const std::string& text) const {
             eq->bytes[o] = u8(hi << 4 | lo);
         }
     if (at != text.size() || !settings_problem(db_, program_, *eq).empty()) return false;
-    if (!c.garage) c.garage = c.lobby_setup = true, c.condition = new_condition(), c.tire = -1;
-    c.equipment = *eq;
+    with_equipment(c, *eq);
     return true;
+}
+
+void CarBuilder::put_on_assists(CarChoice& c, const SpecIIAssists& assists) const {
+    if (!program_.spec_ii()) return;
+    using E = sim::Equipment;
+    const std::optional<E> base = c.garage ? std::optional(c.equipment) : raced(c, 0);
+    if (!base) return;
+    E eq = *base;
+    // GTmodeProject::refreshRideCar sets level one. Each ASM level has two indices and TCS counts backwards.
+    const ByteSpan ascc = db::part_row(db_, eq.part(E::Ascc));
+    for (u32 i = 0; i < 4; ++i) {
+        const Assist mode = assists[i / 2];
+        if (mode == Assist::Car) continue;
+        const u8 at = kAsccLimits[i];
+        eq.set_b(E::AsccIndices + i, mode == Assist::On && at < ascc.size() && ascc[at] >= 2 ? 2 : 0);
+    }
+    if (assists[2] != Assist::Car) {
+        const ByteSpan tcsc = db::part_row(db_, eq.part(E::Tcsc));
+        eq.set_b(E::TcscIndex, assists[2] == Assist::On && tcsc.size() > 6 ? tcsc[6] : 0);
+    }
+    c.asm_on = eq.b(E::AsccIndices) || eq.b(E::AsccIndices + 2);
+    c.tcs_on = eq.b(E::TcscIndex) != 0;
+    if (eq.bytes != base->bytes) with_equipment(c, eq);
 }
 
 std::optional<sim::Equipment> CarBuilder::own_settings(const CarChoice& c) const {
@@ -370,7 +418,11 @@ CarFacts CarBuilder::facts(const CarChoice& c) const {
     sim::Equipment def;
     if (c.garage && default_settings(db_, program_, *eq, def))
         for (const auto& [from, to] : kSettings)
-            f.settings_changed = f.settings_changed || !std::equal(eq->bytes.begin() + from, eq->bytes.begin() + to, def.bytes.begin() + from);
+            for (u32 o = from; o < to; ++o) {
+                if (eq->b(o) == def.b(o)) continue;
+                if (program_.spec_ii() && o >= E::TcscIndex && o < E::Ballast) f.assists_changed = true;
+                else f.settings_changed = true;
+            }
     f.tires = tires(c);
     return f;
 }

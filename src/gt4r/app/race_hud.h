@@ -179,7 +179,7 @@ public:
     // fits them with 0x48F790 to the field's width).
     void fit_field(const race::StrobeMovie::TextField* field) { fitted_fields_.insert(field); }
     // The course map in a box of the canvas (race::CourseMap::fit), each car's letter at its place (`grid` 0 .. 5: A .. F; the
-    // car `lit` in orange, over the others): the Race Monitor's MAP_PANEL.
+    // car `lit` in orange, over the others; places past six are target/rival dots): the Race Monitor's MAP_PANEL.
     struct Letter {
         float x = 0, z = 0;
         int grid = 0;
@@ -209,8 +209,9 @@ public:
     // edges; 0 the middle's)
     static SDL_FRect canvas(float edge = 0);
     // The pointer's hovers and taps (UI units) on a movie's buttons drawn on the canvas (StrobePlayer::point):
-    // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped.
-    static bool point_movie(const App& app, race::StrobePlayer& player);
+    // a hover or a tap on a button focuses it, a tap on the focused one chooses it. True when one was tapped. `mouse` false:
+    // only fingers count (the mouse steers: InputManager::mouse_steering).
+    static bool point_movie(const App& app, race::StrobePlayer& player, bool mouse = true);
     // Whether one of a movie's buttons drawn on the canvas is under (x, y), UI units.
     static bool movie_button_at(const race::StrobePlayer& player, float x, float y);
     // The event line's place on the canvas in the display `s` draws (false: none).

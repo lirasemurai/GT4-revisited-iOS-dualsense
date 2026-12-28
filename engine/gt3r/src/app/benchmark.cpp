@@ -7,7 +7,6 @@
 #include "disc/disc.h"
 #include "formats/json.h"
 #include "gt3r_version.h"
-#include "platform/render_scale.h"
 #include "render/gpu_context.h"
 #include "render/video_settings.h"
 #include "vfs/mod_manifest.h"
@@ -53,7 +52,7 @@ json::Value video_json(const render::VideoSettings& v) {
     json::Value o = json::Value::empty_object();
     o.set("fullscreen", boolean(v.fullscreen));
     o.set("vsync", boolean(v.vsync));
-    o.set("limit_60fps", boolean(v.limit_60fps));
+    o.set("frame_rate_target", str(render::frame_rate_word(v.frame_rate_target)));
     o.set("msaa", num(double(v.msaa)));
     o.set("anisotropy", num(double(v.anisotropy)));
     o.set("texture_compression", boolean(v.texture_compression));
@@ -352,9 +351,9 @@ bool BenchmarkSession::write_result(App& app) const {
     json::Value configuration = json::Value::empty_object();
     configuration.set("profile", str(benchmark::settings_profile_name(config_.settings_profile)));
     configuration.set("pinned", boolean(canonical));
-    const render::VideoSettings video = render::video_settings_snapshot(app.config(), platform::is_mobile());
+    const render::VideoSettings video = app.video_settings();
     configuration.set("video", video_json(video));
-    configuration.set("video_text", str(render::describe_video_settings(app.config(), platform::is_mobile())));
+    configuration.set("video_text", str(render::describe_video_settings(video)));
     json::Value sources = json::Value::empty_object();
     sources.set("video", str(canonical ? "canonical" : "inherited"));
     sources.set("msaa", str(config_.msaa_override ? "cli" : canonical ? "canonical" : "inherited"));

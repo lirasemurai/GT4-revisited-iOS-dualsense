@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <system_error>
 #include <unordered_set>
 #ifdef __ANDROID__
 #include <sys/prctl.h>
@@ -1190,10 +1191,30 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
-void GpuContext::frame_presented() {
+void GpuContext::release_unpresented_memory() {
+    const char* driver = gles() ? nullptr : driver_name();
+    if (!driver || std::strcmp(driver, "vulkan") != 0) return;
+    SDL_Window* window = SDL_GetRenderWindow(renderer_);
+    if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) return;
+
+    // With a window claimed, SDL 3.4's Vulkan backend frees empty allocations only on a submit
+    // that requested the swapchain. A hidden window marks the submit for cleanup but returns
+    // no texture, so there is nothing to draw and no wait for the display.
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) {
+        SDL_GPUTexture* unused = nullptr;
+        SDL_AcquireGPUSwapchainTexture(cmd, window, &unused, nullptr, nullptr);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+}
+
+void GpuContext::frame_presented(bool measure) {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
     if (!timing_) return;
+    if (!measure) {
+        frame_first_submit_ns_ = 0;
+        return;
+    }
     const u64 now = SDL_GetTicksNS();
     FrameFence f{frame_serial_, frame_first_submit_ns_ ? frame_first_submit_ns_ : now, 0, nullptr};
     frame_first_submit_ns_ = 0;
@@ -1211,8 +1232,8 @@ void GpuContext::time_frames(bool on) {
     on = on && frame_timing_supported();
     if (on == timing_) return;
     if (on) {
-        timing_ = true, timing_stop_ = false, timing_last_done_ns_ = 0, frame_first_submit_ns_ = 0;
-        timing_thread_ = std::thread([this] {
+        timing_stop_ = false, timing_last_done_ns_ = 0, frame_first_submit_ns_ = 0;
+        auto wait_for_frames = [this] {
             std::unique_lock lock(timing_mutex_);
             for (;;) {
                 timing_wake_.wait(lock, [&] { return timing_stop_ || !timing_waiting_.empty(); });
@@ -1228,7 +1249,14 @@ void GpuContext::time_frames(bool on) {
                 timing_last_done_ns_ = f.done_ns;
                 timing_done_.push_back(f);
             }
-        });
+        };
+        try {
+            timing_thread_ = std::thread(wait_for_frames);
+            timing_ = true;
+        } catch (const std::system_error&) {
+            // Optional diagnostics must not take down a race. The device test
+            // already falls back to waiting when fence timing is unavailable.
+        }
         return;
     }
     {

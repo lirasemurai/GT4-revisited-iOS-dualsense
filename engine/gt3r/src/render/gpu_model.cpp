@@ -191,6 +191,17 @@ void compute_primitive_tex_min_alphas(std::vector<GpuModel::MeshInfo>& meshes, c
     }
 }
 
+// The model's ray tracing tree, queued for the worker, with ray tracing chosen; null when there is nothing to trace.
+std::shared_ptr<RtBlasBuild> start_rt_build(const GpuContext& ctx, const scene::Model& model) {
+    if (!ctx.ray_tracing() || !ctx.cinema_supported()) return nullptr;
+    std::unique_ptr<RtModelSource> source = build_rt_source(model);
+    if (!source || source->tris.empty()) return nullptr;
+    auto build = std::make_shared<RtBlasBuild>();
+    build->source = std::move(source);
+    build_rt_blas_async(build);
+    return build;
+}
+
 } // namespace
 
 GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometry, bool wireframe)
@@ -212,16 +223,9 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         ti.no_mips = t.no_mips;
         textures_.push_back(ti);
     }
-    if (ctx.ray_tracing() && ctx.cinema_supported()) {
-        std::unique_ptr<RtModelSource> source = build_rt_source(model);
-        if (source && !source->tris.empty()) {
-            rt_build_ = std::make_shared<RtBlasBuild>();
-            rt_build_->source = std::move(source);
-            build_rt_blas_async(rt_build_);
-        }
-    }
+    rt_build_ = start_rt_build(ctx, model);
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)
-        if (keep_) geometry_ = {vertices, indices};
+        if (keep_) geometry_ = {vertices, indices}, geometry_.fill_positions();
         pending_ = std::make_shared<char>();
         d->add([this, alive = std::weak_ptr<char>(pending_), v = std::move(vertices), i = std::move(indices),
                 t = model.textures] {
@@ -232,11 +236,13 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         return;
     }
     upload(vertices, indices, model.textures);
-    if (keep_) geometry_ = {std::move(vertices), std::move(indices)};
+    if (keep_) geometry_ = {std::move(vertices), std::move(indices)}, geometry_.fill_positions();
 }
 
 GpuModel::Prepared GpuModel::prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe) {
-    return prepare(ctx.compressed_format(), model, wireframe);
+    Prepared p = prepare(ctx.compressed_format(), model, wireframe);
+    p.rt_build = start_rt_build(ctx, model);
+    return p;
 }
 
 GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& model, bool wireframe) {
@@ -293,6 +299,7 @@ struct GpuModel::Steps {
 
 GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), device_(ctx.device()) {
     meshes_ = std::move(p.meshes);
+    rt_build_ = std::move(p.rt_build);
     index_nodes();
     vertex_count_ = p.vertices.size();
     index16_ = p.index16;
@@ -435,10 +442,20 @@ bool GpuModel::stage(const Upload* uploads, int count) {
     return true;
 }
 
+void GpuModel::Geometry::fill_positions() {
+    const size_t n = vertices.size();
+    positions.resize(3 * n);
+    float* x = positions.data();
+    for (size_t i = 0; i < n; ++i) {
+        const float* q = vertices[i].pos;
+        x[i] = q[0], x[n + i] = q[1], x[2 * n + i] = q[2];
+    }
+}
+
 bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
     if (!vertices_ || all.size() != vertex_count_) return false;
     const Upload u{vertices_, all.data(), u32(all.size() * sizeof(scene::Vertex))};
-    if (keep_) geometry_.vertices = all;
+    if (keep_) geometry_.vertices = all, geometry_.fill_positions();
     return stage(&u, 1);
 }
 
@@ -491,7 +508,7 @@ bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
     Upload uploads[2] = {{vertices_, scratch_verts_.data(), vsize}, {indices_, scratch_indices_.data(), isize}};
     const bool same_indices = scratch_indices_ == uploaded_indices_;
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
-    if (ok && keep_) geometry_ = {scratch_verts_, scratch_indices_};
+    if (ok && keep_) geometry_ = {scratch_verts_, scratch_indices_}, geometry_.fill_positions();
     if (ok && !same_indices) uploaded_indices_ = scratch_indices_;
     if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
     return ok;
@@ -514,7 +531,7 @@ bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, cons
     Upload uploads[2] = {{vertices_, verts.data(), vsize}, {indices_, indices.data(), isize}};
     const bool same_indices = indices == uploaded_indices_;
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
-    if (ok && keep_) geometry_ = {verts, indices};
+    if (ok && keep_) geometry_ = {verts, indices}, geometry_.fill_positions();
     if (ok && !same_indices) uploaded_indices_ = indices;
     if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
     return ok;

@@ -6,6 +6,8 @@
 // are in screen_race.h and screen_online.h.
 
 #include "app/app.h"
+#include "app/menu_drive.h"
+#include "app/menu_table.h"
 #include "formats/model/build_cache.h"
 #include "app/camera_editor.h"
 #include "app/screen_gtmode.h"
@@ -118,16 +120,6 @@
 namespace gt3r::race_screen {
 
 using namespace race;
-
-// GT3 keeps each player's last change-view choice for the next race (the options object,
-// written every frame by the camera manager); a new game starts in the in-car view. Ours: a
-// custom camera by its id (race/custom_cameras.h).
-struct LastView {
-    race::CameraMode mode = race::CameraMode::Bumper;
-    bool mirror = true;
-    int custom = 0;
-};
-extern LastView g_last_view[2];
 
 // The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
 // cancel = Triangle or Square, the left stick doubles the D-pad.
@@ -274,7 +266,10 @@ public:
     // The game area of Settings -> Display -> Aspect ratio, except the developer race list.
     bool follows_aspect() const override;
     void render(App& app, Ui& ui) override;
-    bool clickable(float x, float y) const override { return editor_ && editor_->clickable(x, y); }
+    bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
+    bool menu_input_any_device() const override { return landscape_ui(); }
+    bool clickable(float x, float y) const override;
+    void cancel_contact() override;
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
     // The kind of run for the Discord status and the recent events ("GT Mode race", "License test B-1", "Watching a
     // replay"); empty for the title demo. `watching`: a run only watched. (screen_race_presence.cpp)
@@ -375,6 +370,12 @@ private:
         ByteSpan wheel_span() const { return wheel ? ByteSpan(*wheel) : ByteSpan{}; }
     };
     ShowroomFiles read_showroom(App& app, const std::string& model, const std::string& wheel) const;
+    // A mod car's own rear rim (CarBodyMod::wheel_rear, when it is not the front's): its wheel/<label> and, with
+    // showroom wheels, menu/wheel/<label>, into the body mod (rear_rim, rear_menu_rim).
+    void read_rear_rims(App& app, CarBodyMod& bm) const;
+    // The turning rims (CarBodyMod::rim_blur) of the mod wheels the body mod's axles wear (bm.wheel, bm.wheel_rear;
+    // the caller has put a fitted wheel there): their [wheel] race_blur files.
+    void read_turning_rims(App& app, CarBodyMod& bm) const;
     // A car model's spark points (GTCI +0x58 / +0x5C of read_car's model): ExactFieldOptions::spark_points. Kept by folder
     // and model (every restart builds the race again).
     std::vector<sim::exact::SparkPoint> car_spark_points(App& app, const std::string& model) const;
@@ -640,7 +641,7 @@ private:
     // Select opens that list over GT3's pause window: not in a demonstration, the Analyzer, nor a
     // theater's non-replay run.
     bool pause_more_allowed() const { return !demo_ && !logger_mode_ && (!theater_ || replaying_); }
-    int pause_more_row(const Ui& ui, float x, float y) const;
+    void show_pause_more();
     // Photo mode (screen_race_photo.cpp): a free camera round a paused replay's moment.
     bool photo_allowed() const;
     render::Vec3 photo_anchor() const; // the followed car (the camera's range is round it)
@@ -1355,8 +1356,11 @@ private:
     data::CarDatabase db_;
     std::vector<CourseEntry> courses_;
     std::vector<CarEntry> cars_;
-    int course_sel_ = 0, car_sel_ = 0, column_ = 0, pause_sel_ = 0;
+    int course_sel_ = 0, car_sel_ = 0, pause_sel_ = 0;
     bool pause_more_ = false;
+    UiRect pause_options_{}, pause_photo_{}, pause_back_{};
+    MenuList pause_rows_;
+    MenuConfirm pause_confirm_;
     std::optional<race::PhotoCamera> photo_; // photo mode is on (paused, over the Select list)
     float photo_alpha_ = 0;           // the paused moment: its place in the tick and the player's car there
     sim::VehicleState photo_state_;
@@ -1508,11 +1512,12 @@ private:
     u16 pad2_prev_ = 0;
     std::string race_event_;
     std::vector<std::string> race_opponents_;
-    // Quick race's custom race (GameRequest::opponent_paints / opponent_skills / no_rubber_band / laps / player_slot); a
-    // replay's paints; a championship's field after its first round (its paints).
+    // Quick race's custom race (GameRequest::opponent_paints / opponent_skills / opponent_tires / no_rubber_band / laps /
+    // player_slot); a replay's paints; a championship's field after its first round (its paints).
     std::vector<int> race_opponent_paints_;
     std::vector<u32> race_opponent_color_ids_; // opponents drawn here from a pool: each entry's paint (race::pool_color_id)
     std::vector<std::string> race_opponent_skills_;
+    std::vector<int> race_opponent_tires_;
     bool race_no_rubber_band_ = false;
     bool race_grid_by_power_ = false; // GameRequest::grid_by_power
     bool race_listed_grid_ = false;   // GameRequest::listed_grid
@@ -1632,7 +1637,7 @@ private:
     Replay replay_;
     ReplayPlayer player_;
     bool replaying_ = false;
-    CameraMode drive_camera_ = CameraMode::Bumper; // GT3 starts every race in the in-car view
+    CameraMode drive_camera_ = CameraMode::Bumper; // the driver's view to return to after a replay
     // The original's ghosts (presentation §G11). The whole-run ghost (licence tests, time trials, machine tests) is a
     // car of the race (ExactFieldOptions::ghost): its run's record and time; the session's best run (the last run that set
     // the session record; a free run: the run that drove its best lap): its time and recording (what SAVE GHOST writes),
@@ -1665,9 +1670,12 @@ private:
         float x = 0, y = 0, w = 0, h = 0, side = 0;
     } song_panel_;
     bool show_replays_ = false;
-    XrList xr_list_; // the selection page's lists for the VR pointer
+    DriveLists drive_lists_;
+    MenuTools replay_tools_;
+    MenuList replay_list_;
+    PointerInput select_pointer_;
+    void prepare_lists();
     std::vector<ReplayFile> replay_files_;
-    int replay_sel_ = 0;
     double race_time_ = 0, clock_ = 0, frame_ms_ = 0;
     Uint64 last_counter_ = 0;
     Perf perf_;

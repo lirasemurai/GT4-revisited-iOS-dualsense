@@ -17,12 +17,23 @@
 #include <span>
 #include <vector>
 
+namespace gt3r::scene {
+struct Primitive;
+}
+
 namespace gt3r::render {
 
 class GpuContext;
 class RtScene;
 struct DrawItem;
 struct DrawOptions;
+
+// What the HDR emissive pass adds over a car's normally shaded surface.
+struct CarEmission {
+    enum Mode { None, Lamp, Glow } mode = None;
+    Vec3 rgb{}; // Lamp only. Glow uses the texture and vertex colors.
+};
+CarEmission car_emission(const DrawItem& item, const scene::Primitive& prim, bool rt_on);
 
 struct CinemaLight {
     Vec3 pos;
@@ -168,6 +179,7 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_shadow_ = nullptr;
     SDL_GPUShader* fs_shadow_eval_ = nullptr;
     SDL_GPUShader* fs_lighting_ = nullptr;
+    SDL_GPUShader* fs_lighting_nort_ = nullptr; // (for frames without ray tracing)
     SDL_GPUShader* fs_ssgi_ = nullptr;
     SDL_GPUShader* fs_gtao_ = nullptr;
     SDL_GPUShader* fs_veil_ = nullptr;
@@ -197,6 +209,7 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_csm_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_shadow_eval_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_lighting_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_lighting_nort_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_ssgi_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_gtao_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_veil_ = nullptr;
@@ -278,10 +291,11 @@ public:
 
     // Runs the tiers `opt.cinema` turns on over `src_color` (the picture pw x ph in a cap_w x cap_h target) and writes
     // the tone-mapped result to `dst_color` (pw x ph). `src_is_hdr`: View3D left out its grade (tier3), whose exposure
-    // the tone mapping then applies.
-    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
-                int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
+    // the tone mapping then applies. Returns the full-size depth written by this call, or null
+    // when the auxiliary pass did not run. Owned by CinemaPass until the next encode.
+    SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
+                           int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                           std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
 
     void reset_history() {
         has_prev_ = false;

@@ -347,15 +347,6 @@ std::vector<Target> targets() {
              p.files.push_back({"models/rim.glb", tiny_glb()});
              return std::vector<Bytes>{game::serialize_wheel_package(p)};
          }},
-        {"online_car_extra", // a car's extras (game::OnlineCarExtra, net::Msg::CarExtra)
-         [](ByteSpan d) { game::decode_online_car_extra(d); },
-         [] {
-             game::OnlineCarExtra e;
-             e.wheel = "fuzz_rim";
-             e.wheel_package = std::string(64, 'd');
-             e.wheel_package_size = 5000;
-             return std::vector<Bytes>{game::encode_online_car_extra(e), game::encode_online_car_extra({})};
-         }},
         {"snapshot",
          [](ByteSpan d) {
              net::Reader r(d);
@@ -394,6 +385,8 @@ std::vector<Target> targets() {
              gm.digest = a.digest;
              gm.package = std::string(64, 'c');
              gm.package_size = 4096;
+             gm.wheel = "fuzz_rim";
+             gm.wheels = {{"fuzz_rim", std::string(64, 'd'), 5000}, {"rear", std::string(64, 'e'), 6000}};
              gm.donor = "legacy_gtb_96";
              game::OnlineCar md = m; // a mod car's donor after the digest
              md.digest = a.digest;
