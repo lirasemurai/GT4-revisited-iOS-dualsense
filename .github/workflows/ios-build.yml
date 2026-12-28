@@ -106,10 +106,10 @@ jobs:
           test -n "$app"
           exe="$app/gt4r"
           test -f "$exe"
-          xcrun lipo -verify_arch arm64 "$exe"
+          xcrun lipo "$exe" -verify_arch arm64
           xcrun vtool -show-build "$exe" | tee /tmp/gt4-platform.txt
           grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)' /tmp/gt4-platform.txt
-          xcrun nm -gU "$exe" > /tmp/gt4-symbols.txt
+          xcrun nm -U "$exe" > /tmp/gt4-symbols.txt
           grep -Eq '[[:space:]]_gt4r_ios_send_dualsense$' /tmp/gt4-symbols.txt
           xcrun otool -L "$exe" > /tmp/gt4-frameworks.txt
           grep -q 'GameController.framework/' /tmp/gt4-frameworks.txt
