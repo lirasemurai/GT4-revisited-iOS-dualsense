@@ -52,7 +52,7 @@ Install the SDL build dependencies (the list CI uses), then build as usual:
 sudo apt-get install ninja-build pkg-config libasound2-dev libpulse-dev libpipewire-0.3-dev \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
   libwayland-dev libdecor-0-dev libxkbcommon-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
-  libudev-dev libdbus-1-dev zlib1g-dev
+  libudev-dev libdbus-1-dev zlib1g-dev libcurl4-openssl-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build
 ```
 
@@ -297,6 +297,19 @@ classes, then Class B):
 GT3R_POINTER_SCRIPT="wait:40;click:100 191;wait:15;rclick:5 5;wait:10;click:90 33;wait:10;click:320 100" \
 GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc.iso --screen online --shot out.png
 ```
+
+### Capture several points in one run
+
+```sh
+GT3R_SHOT_FRAMES=60,120,180 GT3R_DATA_DIR="$scratch" SDL_AUDIODRIVER=dummy \
+  ./build/gt3r.app/Contents/MacOS/gt3r "$disc" --screen settings --pace off --shot "$scratch/menu.png"
+```
+
+With `--shot`, `GT3R_SHOT_FRAMES` takes precedence over `GT3R_SHOT_FRAME` and
+`GT3R_SHOT_COUNT`. Use increasing positive frame numbers separated by commas.
+The command saves `menu-60.png`, `menu-120.png` and `menu-180.png` and exits
+after the last picture. A pointer script runs once. Captures do not insert
+input steps. Omit `--pace off` to check real-time playback.
 
 ## Memory in the game log
 

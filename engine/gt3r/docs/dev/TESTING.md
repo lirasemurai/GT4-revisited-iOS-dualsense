@@ -3,6 +3,8 @@
 What to run for a change, and about how long it takes on the development Mac. The rules for contributors are in
 [CONTRIBUTING.md](../../CONTRIBUTING.md#tests); the harness is [DIFF_HARNESS.md](DIFF_HARNESS.md).
 
+For achievement changes, see the [Casual Mode tests and session checks](RETROACHIEVEMENTS.md#verification).
+
 ## Tiers
 
 Run the tier that matches your change before merging. The whole suite runs on no disc and US 1.10 only;
@@ -43,6 +45,34 @@ full matrix. Its CORE.GT3 and GT3.VOL are byte-identical to US 1.10's, so every 
 One-off, in no tier: when disc support changes or another NTSC-U printing turns up, compare the two US discs byte for
 byte, `GT3R_DISC=<US 1.00> GT3R_DISC_IDENTITY=<US 1.10> gt3r_tests disc_identity` (CORE.GT3 and every GT3.VOL file as
 stored; about 3 s). Nothing else sets `GT3R_DISC_IDENTITY`.
+
+## Sharing a machine
+
+On macOS and Linux, use Python 3 to share one worker pool across local builds
+and test runs, even in separate clones. Run the helper from the checkout
+you are working in. It also works with the copy in a pinned engine.
+
+```sh
+python3 tools/with_jobs.py cmake --build build --target gt3r_tests -j @jobs
+python3 tools/with_jobs.py build/gt3r_tests -j @jobs
+GT3R_DISC="$US" python3 tools/with_jobs.py build/gt3r_tests -j @jobs
+```
+
+The helper replaces the argument `@jobs` with the number of available slots,
+waiting if all are busy. It holds them until the command exits. Add
+`--max-jobs 4` before the command to leave room for other work. A serial
+command without `@jobs` takes one slot. Use the placeholder for parallel
+commands, since the helper does not rewrite explicit job counts or limit
+internal threads. Wrap the build and the test separately.
+
+The default is one fewer than the available processors, capped at one
+worker per 2 GiB of physical RAM where available, with a minimum of one.
+This is a scheduling estimate. Set the same positive `REVISITED_JOBS` in
+all participating shells to choose a different total, for example in a
+memory-limited container. Only wrapped commands participate. They use
+advisory file locks under `~/.cache/revisited/jobs/` per host. Leave those
+files in place, even when empty. Each checkout still needs its own build
+directory. The test selection, sharding and CI commands are unchanged.
 
 ## Commands
 
@@ -229,4 +259,4 @@ repeatable disc-gated validation path. It runs a positive canonical benchmark,
 repeats it to check fixed music and exact-state determinism, verifies that the
 profile files did not change, and runs malformed, incompatible, frame-count and
 final-state-corruption variants as negative cases. Use `--workdir <dir>` to keep
-logs and results.
+logs and results (each validation's in a new `results-*` folder there).
