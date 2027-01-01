@@ -23,7 +23,8 @@ permissions:
 
 concurrency:
   group: gt4-ios-dualsense-${{ github.ref }}
-  cancel-in-progress: false
+  # An explicitly requested restart can supersede an obsolete queued build.
+  cancel-in-progress: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[restart-build]') }}
 
 jobs:
   sync:
